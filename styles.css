@@ -2,3 +2,6 @@
 #enableLocation[hidden] {
   display: none !important;
 }
+#permissionPanel {
+  display: none !important;
+}
