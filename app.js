@@ -1,3 +1,189 @@
+
+const statusEl = document.getElementById('locationStatus');
+const listEl = document.getElementById('placesList');
+const countEl = document.getElementById('resultCount');
+const radiusSelect = document.getElementById('radiusSelect');
+
+let map;
+let userMarker;
+let placesLayer;
+let userPosition = null;
+let places = [];
+let activeFilter = 'all';
+let requestController = null;
+
+const overpassEndpoints = [
+  'https://overpass.private.coffee/api/interpreter',
+  'https://overpass-api.de/api/interpreter',
+  'https://overpass.kumi.systems/api/interpreter'
+];
+
+function initMap(lat = 52.9129, lon = -0.643) {
+  if (map) {
+    map.setView([lat, lon], 15);
+    return;
+  }
+
+  map = L.map('map').setView([lat, lon], 14);
+
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19,
+    attribution: '&copy; OpenStreetMap contributors'
+  }).addTo(map);
+
+  placesLayer = L.layerGroup().addTo(map);
+}
+
+function setStatus(message) {
+  if (statusEl) statusEl.textContent = message;
+}
+
+function requestLocation() {
+  if (!navigator.geolocation) {
+    setStatus('Location unavailable. You can still use the map.');
+    return;
+  }
+
+  setStatus('Finding your location…');
+
+  navigator.geolocation.getCurrentPosition(
+    position => {
+      userPosition = {
+        lat: position.coords.latitude,
+        lon: position.coords.longitude
+      };
+
+      initMap(userPosition.lat, userPosition.lon);
+
+      if (userMarker) userMarker.remove();
+
+      userMarker = L.circleMarker(
+        [userPosition.lat, userPosition.lon],
+        {
+          radius: 9,
+          color: '#ffffff',
+          weight: 3,
+          fillColor: '#168b60',
+          fillOpacity: 1
+        }
+      ).addTo(map).bindPopup('You are here');
+
+      setStatus('Searching near you…');
+      loadPlaces();
+    },
+    () => {
+      initMap();
+      setStatus('Map ready. Allow location access to find nearby places.');
+    },
+    {
+      enableHighAccuracy: true,
+      timeout: 20000,
+      maximumAge: 60000
+    }
+  );
+}
+
+function queryFor(lat, lon, radius) {
+  return `[out:json][timeout:25];(
+    node(around:${radius},${lat},${lon})[amenity~"^(pub|bar|fast_food|biergarten)$"];
+    way(around:${radius},${lat},${lon})[amenity~"^(pub|bar|fast_food|biergarten)$"];
+    relation(around:${radius},${lat},${lon})[amenity~"^(pub|bar|fast_food|biergarten)$"];
+    node(around:${radius},${lat},${lon})[takeaway];
+    way(around:${radius},${lat},${lon})[takeaway];
+    relation(around:${radius},${lat},${lon})[takeaway];
+  );out center tags;`;
+}
+
+function category(tags) {
+  const amenity = tags.amenity || '';
+
+  if (tags.takeaway === 'yes' && amenity === 'fast_food') {
+    return 'takeaway';
+  }
+
+  if (['pub', 'bar', 'biergarten'].includes(amenity)) {
+    return 'pub';
+  }
+
+  if (amenity === 'fast_food') return 'food';
+  if (tags.takeaway === 'yes') return 'takeaway';
+
+  return null;
+}
+
+function categoryName(type) {
+  if (type === 'pub') return 'Pub or bar';
+  if (type === 'food') return 'Fast food';
+  return 'Takeaway';
+}
+
+function emoji(type) {
+  if (type === 'pub') return '🍻';
+  if (type === 'food') return '🍔';
+  return '🥡';
+}
+
+function distanceMetres(a, b) {
+  const R = 6371000;
+  const rad = x => x * Math.PI / 180;
+
+  const dLat = rad(b.lat - a.lat);
+  const dLon = rad(b.lon - a.lon);
+
+  const q =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(rad(a.lat)) *
+    Math.cos(rad(b.lat)) *
+    Math.sin(dLon / 2) ** 2;
+
+  return 2 * R * Math.atan2(
+    Math.sqrt(q),
+    Math.sqrt(1 - q)
+  );
+}
+
+function prettyDistance(m) {
+  if (m < 1000) return Math.round(m) + ' m';
+  return (m / 1000).toFixed(1) + ' km';
+}
+
+function placePosition(el) {
+  if (el.type === 'node') {
+    return { lat: el.lat, lon: el.lon };
+  }
+
+  return {
+    lat: el.center?.lat,
+    lon: el.center?.lon
+  };
+}
+
+async function loadPlaces() {
+  if (!userPosition) {
+    setStatus('Allow location to find nearby places.');
+    return;
+  }
+
+  if (requestController) requestController.abort();
+  requestController = new AbortController();
+
+  const radius = Number(radiusSelect?.value || 3000);
+
+  listEl.innerHTML =
+    '<div class="empty"><strong>Looking nearby…</strong><p>Searching for local places.</p></div>';
+
+  countEl.textContent = 'Loading nearby places…';
+
+  const query = queryFor(
+    userPosition.lat,
+    userPosition.lon,
+    radius
+  );
+
+  let data = null;
+
+  for (const endpoint of overpassEndpoints) {
+    try {
       const response = await fetch(endpoint, {
         method: 'POST',
         body: new URLSearchParams({ data: query }),
@@ -34,7 +220,9 @@
     const type = category(tags);
     const p = placePosition(el);
 
-    if (!type || !Number.isFinite(p.lat) || !Number.isFinite(p.lon)) return null;
+    if (!type || !Number.isFinite(p.lat) || !Number.isFinite(p.lon)) {
+      return null;
+    }
 
     const key = `${el.type}-${el.id}`;
     if (seen.has(key)) return null;
@@ -52,6 +240,7 @@
   }).filter(Boolean).sort((a, b) => a.distance - b.distance);
 
   renderPlaces();
+  setStatus(`Found ${places.length} nearby places.`);
 }
 
 function renderPlaces() {
@@ -63,22 +252,23 @@ function renderPlaces() {
 
   placesLayer.clearLayers();
 
-  places.forEach(p => {
-    const marker = L.marker([p.lat, p.lon])
-      .bindPopup(`<strong>${escapeHtml(p.name)}</strong><br>${categoryName(p.type)} · ${prettyDistance(p.distance)}`);
-
-    if (activeFilter === 'all' || p.type === activeFilter) {
-      marker.addTo(placesLayer);
-    }
+  visible.forEach(p => {
+    L.marker([p.lat, p.lon])
+      .bindPopup(
+        `<strong>${escapeHtml(p.name)}</strong><br>${categoryName(p.type)} · ${prettyDistance(p.distance)}`
+      )
+      .addTo(placesLayer);
   });
 
   if (!visible.length) {
-    listEl.innerHTML = '<div class="empty"><strong>No places found</strong><p>Try a wider search distance.</p></div>';
+    listEl.innerHTML =
+      '<div class="empty"><strong>No places found</strong><p>Try a wider search distance.</p></div>';
     return;
   }
 
   listEl.innerHTML = visible.map(p => {
-    const directions = `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lon}`;
+    const directions =
+      `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lon}`;
 
     return `<article class="place-card">
       <div class="place-icon">${emoji(p.type)}</div>
@@ -106,7 +296,10 @@ function escapeHtml(value) {
 
 document.querySelectorAll('.filter').forEach(button => {
   button.addEventListener('click', () => {
-    document.querySelectorAll('.filter').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.filter').forEach(b =>
+      b.classList.remove('active')
+    );
+
     button.classList.add('active');
     activeFilter = button.dataset.filter;
     renderPlaces();
