@@ -18,6 +18,10 @@ const overpassEndpoints = [
   'https://overpass.kumi.systems/api/interpreter'
 ];
 
+function setStatus(message) {
+  if (statusEl) statusEl.textContent = message;
+}
+
 function initMap(lat = 52.9129, lon = -0.643) {
   if (map) {
     map.setView([lat, lon], 15);
@@ -34,13 +38,9 @@ function initMap(lat = 52.9129, lon = -0.643) {
   placesLayer = L.layerGroup().addTo(map);
 }
 
-function setStatus(message) {
-  if (statusEl) statusEl.textContent = message;
-}
-
 function requestLocation() {
   if (!navigator.geolocation) {
-    setStatus('Location unavailable. You can still use the map.');
+    setStatus('Your browser does not support location.');
     return;
   }
 
@@ -68,12 +68,11 @@ function requestLocation() {
         }
       ).addTo(map).bindPopup('You are here');
 
-      setStatus('Searching near you…');
       loadPlaces();
     },
-    () => {
+    error => {
       initMap();
-      setStatus('Map ready. Allow location access to find nearby places.');
+      setStatus('Location unavailable. Please allow location access.');
     },
     {
       enableHighAccuracy: true,
@@ -88,25 +87,30 @@ function queryFor(lat, lon, radius) {
     node(around:${radius},${lat},${lon})[amenity~"^(pub|bar|fast_food|biergarten)$"];
     way(around:${radius},${lat},${lon})[amenity~"^(pub|bar|fast_food|biergarten)$"];
     relation(around:${radius},${lat},${lon})[amenity~"^(pub|bar|fast_food|biergarten)$"];
-    node(around:${radius},${lat},${lon})[takeaway];
-    way(around:${radius},${lat},${lon})[takeaway];
-    relation(around:${radius},${lat},${lon})[takeaway];
+    node(around:${radius},${lat},${lon})[takeaway=yes];
+    way(around:${radius},${lat},${lon})[takeaway=yes];
+    relation(around:${radius},${lat},${lon})[takeaway=yes];
   );out center tags;`;
 }
 
 function category(tags) {
   const amenity = tags.amenity || '';
 
-  if (tags.takeaway === 'yes' && amenity === 'fast_food') {
-    return 'takeaway';
-  }
-
   if (['pub', 'bar', 'biergarten'].includes(amenity)) {
     return 'pub';
   }
 
-  if (amenity === 'fast_food') return 'food';
-  if (tags.takeaway === 'yes') return 'takeaway';
+  if (amenity === 'fast_food' && tags.takeaway === 'yes') {
+    return 'takeaway';
+  }
+
+  if (amenity === 'fast_food') {
+    return 'food';
+  }
+
+  if (tags.takeaway === 'yes') {
+    return 'takeaway';
+  }
 
   return null;
 }
@@ -158,6 +162,51 @@ function placePosition(el) {
   };
 }
 
+async function askServer(endpoint, query) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 30000);
+
+  try {
+    let response;
+
+    try {
+      response = await fetch(endpoint, {
+        method: 'POST',
+        body: new URLSearchParams({ data: query }),
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8'
+        },
+        signal: controller.signal
+      });
+    } catch (postError) {
+      if (postError.name === 'AbortError') throw postError;
+
+      response = await fetch(
+        endpoint + '?data=' + encodeURIComponent(query),
+        {
+          method: 'GET',
+          signal: controller.signal
+        }
+      );
+    }
+
+    if (!response.ok) {
+      throw new Error('HTTP ' + response.status);
+    }
+
+    const result = await response.json();
+
+    if (!Array.isArray(result.elements)) {
+      throw new Error('Unexpected response from server');
+    }
+
+    return result;
+
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 async function loadPlaces() {
   if (!userPosition) {
     setStatus('Allow location to find nearby places.');
@@ -165,14 +214,16 @@ async function loadPlaces() {
   }
 
   if (requestController) requestController.abort();
+
   requestController = new AbortController();
 
   const radius = Number(radiusSelect?.value || 3000);
 
   listEl.innerHTML =
-    '<div class="empty"><strong>Looking nearby…</strong><p>Searching for local places.</p></div>';
+    '<div class="empty"><strong>Searching nearby…</strong><p>Please wait.</p></div>';
 
-  countEl.textContent = 'Loading nearby places…';
+  countEl.textContent = 'Searching…';
+  setStatus('Searching nearby places…');
 
   const query = queryFor(
     userPosition.lat,
@@ -181,35 +232,30 @@ async function loadPlaces() {
   );
 
   let data = null;
+  let lastError = 'No server responded';
 
   for (const endpoint of overpassEndpoints) {
     try {
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        body: new URLSearchParams({ data: query }),
-        signal: requestController.signal,
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8'
-        }
-      });
-
-      if (!response.ok) throw new Error('Service unavailable');
-
-      data = await response.json();
+      data = await askServer(endpoint, query);
       break;
-
     } catch (error) {
-      if (error.name === 'AbortError') return;
+      lastError = error.name === 'AbortError'
+        ? 'Request timed out'
+        : error.message || 'Network error';
     }
   }
 
   if (!data) {
     places = [];
     placesLayer.clearLayers();
+
     listEl.innerHTML =
-      '<div class="empty"><strong>Map ready!</strong><p>Places are temporarily unavailable. Please try refresh.</p></div>';
-    countEl.textContent = 'Places temporarily unavailable';
-    setStatus('Map ready. Place search temporarily unavailable.');
+      '<div class="empty"><strong>Places could not load</strong><p>' +
+      escapeHtml(lastError) +
+      '</p><p>Please tap refresh to try again.</p></div>';
+
+    countEl.textContent = 'Places unavailable';
+    setStatus('Search failed: ' + lastError);
     return;
   }
 
@@ -225,6 +271,7 @@ async function loadPlaces() {
     }
 
     const key = `${el.type}-${el.id}`;
+
     if (seen.has(key)) return null;
     seen.add(key);
 
@@ -234,13 +281,12 @@ async function loadPlaces() {
       type,
       lat: p.lat,
       lon: p.lon,
-      tags,
       distance: distanceMetres(userPosition, p)
     };
   }).filter(Boolean).sort((a, b) => a.distance - b.distance);
 
   renderPlaces();
-  setStatus(`Found ${places.length} nearby places.`);
+  setStatus('Found ' + places.length + ' nearby places.');
 }
 
 function renderPlaces() {
@@ -248,7 +294,7 @@ function renderPlaces() {
     activeFilter === 'all' || p.type === activeFilter
   );
 
-  countEl.textContent = `${visible.length} places found`;
+  countEl.textContent = visible.length + ' places found';
 
   placesLayer.clearLayers();
 
@@ -262,7 +308,7 @@ function renderPlaces() {
 
   if (!visible.length) {
     listEl.innerHTML =
-      '<div class="empty"><strong>No places found</strong><p>Try a wider search distance.</p></div>';
+      '<div class="empty"><strong>No places found</strong><p>Try a wider search distance or another filter.</p></div>';
     return;
   }
 
