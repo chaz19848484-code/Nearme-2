@@ -12,8 +12,7 @@ let places = [];
 let activeFilter = 'all';
 let searchController = null;
 
-const OVERPASS_URL =
-  'https://overpass.kumi.systems/api/interpreter';
+const OVERPASS_URL = 'https://ovp.dresel.systems/api/interpreter';
 
 function setStatus(message) {
   if (statusEl) statusEl.textContent = message;
@@ -80,14 +79,16 @@ function requestLocation() {
 }
 
 function queryFor(lat, lon, radius) {
-  return `[out:json][timeout:25];(
-    node(around:${radius},${lat},${lon})[amenity~"^(pub|bar|fast_food|biergarten)$"];
-    way(around:${radius},${lat},${lon})[amenity~"^(pub|bar|fast_food|biergarten)$"];
-    relation(around:${radius},${lat},${lon})[amenity~"^(pub|bar|fast_food|biergarten)$"];
-    node(around:${radius},${lat},${lon})[takeaway=yes];
-    way(around:${radius},${lat},${lon})[takeaway=yes];
-    relation(around:${radius},${lat},${lon})[takeaway=yes];
-  );out center tags;`;
+  return `[out:json][timeout:25];
+(
+  node(around:${radius},${lat},${lon})[amenity~"^(pub|bar|fast_food|biergarten)$"];
+  way(around:${radius},${lat},${lon})[amenity~"^(pub|bar|fast_food|biergarten)$"];
+  relation(around:${radius},${lat},${lon})[amenity~"^(pub|bar|fast_food|biergarten)$"];
+  node(around:${radius},${lat},${lon})[takeaway=yes];
+  way(around:${radius},${lat},${lon})[takeaway=yes];
+  relation(around:${radius},${lat},${lon})[takeaway=yes];
+);
+out center tags;`;
 }
 
 function category(tags) {
@@ -127,7 +128,6 @@ function emoji(type) {
 function distanceMetres(a, b) {
   const R = 6371000;
   const rad = x => x * Math.PI / 180;
-
   const dLat = rad(b.lat - a.lat);
   const dLon = rad(b.lon - a.lon);
 
@@ -184,14 +184,13 @@ async function loadPlaces() {
   );
 
   try {
-    const url = OVERPASS_URL +
-      '?data=' + encodeURIComponent(query);
-
-    const response = await fetch(url, {
-      method: 'GET',
+    const response = await fetch(OVERPASS_URL, {
+      method: 'POST',
       headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
         'Accept': 'application/json'
       },
+      body: new URLSearchParams({ data: query }),
       cache: 'no-store',
       signal: searchController.signal
     });
@@ -265,7 +264,6 @@ function renderPlaces() {
   );
 
   countEl.textContent = visible.length + ' places found';
-
   placesLayer.clearLayers();
 
   visible.forEach(p => {
