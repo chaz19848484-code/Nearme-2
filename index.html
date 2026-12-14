@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#101b2a">
+  <meta name="description" content="Find nearby pubs, bars, fast food and takeaways automatically with NearMe.">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+  <link rel="stylesheet" href="styles.css">
+  <title>NearMe — places around you</title>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark">N</span><div><strong>NearMe</strong><small>Good places, right around you.</small></div></div>
+    <button id="refreshBtn" class="icon-btn" aria-label="Refresh nearby places" title="Refresh">↻</button>
+  </header>
+  <main>
+    <section class="intro">
+      <p class="eyebrow">YOUR LOCAL AREA</p>
+      <h1>What's nearby?</h1>
+      <p id="locationStatus" class="status" aria-live="polite">Finding your location…</p>
+    </section>
+    <nav class="filters" aria-label="Place categories">
+      <button class="filter active" data-filter="all">All places</button>
+      <button class="filter" data-filter="pub">🍻 Pubs & bars</button>
+      <button class="filter" data-filter="food">🍔 Fast food</button>
+      <button class="filter" data-filter="takeaway">🥡 Takeaways</button>
+    </nav>
+    <section class="map-wrap"><div id="map" aria-label="Map showing nearby places"></div><div class="map-note">Map data © OpenStreetMap contributors</div></section>
+    <section class="results-head"><div><h2>Places near you</h2><p id="resultCount">Waiting for location…</p></div><label class="radius-label">Radius <select id="radiusSelect"><option value="1000">1 km</option><option value="2000" selected>2 km</option><option value="5000">5 km</option></select></label></section>
+    <section id="placesList" class="places-list" aria-live="polite">
+      <div class="empty"><span class="loader"></span><strong>Finding nearby places</strong><p>Allow location access when your phone asks.</p></div>
+    </section>
+    <footer><p>NearMe uses your location only to find places nearby. It is not saved by this app.</p><p>Place data © OpenStreetMap contributors · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">Licence</a></p></footer>
+  </main>
+  <div id="permissionPanel" class="permission-panel" hidden><div class="permission-card"><div class="pin">⌖</div><h2>Find places around you</h2><p>NearMe needs your location to show the closest pubs, bars and takeaways. Your location stays on your device and is not stored by NearMe.</p><button id="enableLocation" class="primary">Use my location</button><small>You can change location permission in your phone settings.</small></div></div>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <script src="app.js"></script>
+</body>
+</html>
