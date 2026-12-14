@@ -40,7 +40,7 @@ function initMap(lat = 52.9129, lon = -0.643) {
 
 function requestLocation() {
   if (!navigator.geolocation) {
-    setStatus('Your browser does not support location.');
+    setStatus('Location is not supported by your browser.');
     return;
   }
 
@@ -70,9 +70,9 @@ function requestLocation() {
 
       loadPlaces();
     },
-    error => {
+    () => {
       initMap();
-      setStatus('Location unavailable. Please allow location access.');
+      setStatus('Please allow location access to find nearby places.');
     },
     {
       enableHighAccuracy: true,
@@ -167,37 +167,36 @@ async function askServer(endpoint, query) {
   const timeout = setTimeout(() => controller.abort(), 30000);
 
   try {
-    let response;
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      body: new URLSearchParams({ data: query }),
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+        'Accept': 'application/json'
+      },
+      signal: controller.signal
+    });
 
-    try {
-      response = await fetch(endpoint, {
-        method: 'POST',
-        body: new URLSearchParams({ data: query }),
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8'
-        },
-        signal: controller.signal
-      });
-    } catch (postError) {
-      if (postError.name === 'AbortError') throw postError;
-
-      response = await fetch(
-        endpoint + '?data=' + encodeURIComponent(query),
-        {
-          method: 'GET',
-          signal: controller.signal
-        }
-      );
-    }
+    const body = await response.text();
 
     if (!response.ok) {
       throw new Error('HTTP ' + response.status);
     }
 
-    const result = await response.json();
+    if (body.trim().startsWith('<')) {
+      throw new Error('Server returned XML instead of JSON');
+    }
+
+    let result;
+
+    try {
+      result = JSON.parse(body);
+    } catch (error) {
+      throw new Error('Server returned invalid JSON');
+    }
 
     if (!Array.isArray(result.elements)) {
-      throw new Error('Unexpected response from server');
+      throw new Error('Server response contained no place data');
     }
 
     return result;
@@ -223,7 +222,7 @@ async function loadPlaces() {
     '<div class="empty"><strong>Searching nearby…</strong><p>Please wait.</p></div>';
 
   countEl.textContent = 'Searching…';
-  setStatus('Searching nearby places…');
+  setStatus('Searching for nearby places…');
 
   const query = queryFor(
     userPosition.lat,
@@ -232,16 +231,16 @@ async function loadPlaces() {
   );
 
   let data = null;
-  let lastError = 'No server responded';
+  let errors = [];
 
   for (const endpoint of overpassEndpoints) {
     try {
       data = await askServer(endpoint, query);
       break;
     } catch (error) {
-      lastError = error.name === 'AbortError'
-        ? 'Request timed out'
-        : error.message || 'Network error';
+      if (error.name === 'AbortError') return;
+
+      errors.push(error.message || 'Network error');
     }
   }
 
@@ -249,13 +248,15 @@ async function loadPlaces() {
     places = [];
     placesLayer.clearLayers();
 
+    const errorMessage = errors.join(' | ');
+
     listEl.innerHTML =
       '<div class="empty"><strong>Places could not load</strong><p>' +
-      escapeHtml(lastError) +
-      '</p><p>Please tap refresh to try again.</p></div>';
+      escapeHtml(errorMessage) +
+      '</p><p>Please try refresh.</p></div>';
 
     countEl.textContent = 'Places unavailable';
-    setStatus('Search failed: ' + lastError);
+    setStatus('Search failed: ' + (errors[errors.length - 1] || 'Unknown error'));
     return;
   }
 
@@ -308,7 +309,7 @@ function renderPlaces() {
 
   if (!visible.length) {
     listEl.innerHTML =
-      '<div class="empty"><strong>No places found</strong><p>Try a wider search distance or another filter.</p></div>';
+      '<div class="empty"><strong>No places found</strong><p>Try a wider search distance.</p></div>';
     return;
   }
 
