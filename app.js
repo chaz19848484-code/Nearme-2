@@ -131,4 +131,4 @@ requestLocation();
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('./service-worker.js').catch(() => {});
-} (// First try a correctly encoded POST)
+}
