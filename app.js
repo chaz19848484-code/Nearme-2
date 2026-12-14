@@ -10,13 +10,10 @@ let placesLayer;
 let userPosition = null;
 let places = [];
 let activeFilter = 'all';
-let requestController = null;
+let searchController = null;
 
-const overpassEndpoints = [
-  'https://overpass.private.coffee/api/interpreter',
-  'https://overpass-api.de/api/interpreter',
-  'https://overpass.kumi.systems/api/interpreter'
-];
+const OVERPASS_URL =
+  'https://overpass.kumi.systems/api/interpreter';
 
 function setStatus(message) {
   if (statusEl) statusEl.textContent = message;
@@ -162,59 +159,15 @@ function placePosition(el) {
   };
 }
 
-async function askServer(endpoint, query) {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 30000);
-
-  try {
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      body: new URLSearchParams({ data: query }),
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
-        'Accept': 'application/json'
-      },
-      signal: controller.signal
-    });
-
-    const body = await response.text();
-
-    if (!response.ok) {
-      throw new Error('HTTP ' + response.status);
-    }
-
-    if (body.trim().startsWith('<')) {
-      throw new Error('Server returned XML instead of JSON');
-    }
-
-    let result;
-
-    try {
-      result = JSON.parse(body);
-    } catch (error) {
-      throw new Error('Server returned invalid JSON');
-    }
-
-    if (!Array.isArray(result.elements)) {
-      throw new Error('Server response contained no place data');
-    }
-
-    return result;
-
-  } finally {
-    clearTimeout(timeout);
-  }
-}
-
 async function loadPlaces() {
   if (!userPosition) {
     setStatus('Allow location to find nearby places.');
     return;
   }
 
-  if (requestController) requestController.abort();
+  if (searchController) searchController.abort();
 
-  requestController = new AbortController();
+  searchController = new AbortController();
 
   const radius = Number(radiusSelect?.value || 3000);
 
@@ -230,64 +183,80 @@ async function loadPlaces() {
     radius
   );
 
-  let data = null;
-  let errors = [];
+  try {
+    const url = OVERPASS_URL +
+      '?data=' + encodeURIComponent(query);
 
-  for (const endpoint of overpassEndpoints) {
-    try {
-      data = await askServer(endpoint, query);
-      break;
-    } catch (error) {
-      if (error.name === 'AbortError') return;
+    const response = await fetch(url, {
+      method: 'GET',
+      headers: {
+        'Accept': 'application/json'
+      },
+      cache: 'no-store',
+      signal: searchController.signal
+    });
 
-      errors.push(error.message || 'Network error');
+    if (!response.ok) {
+      throw new Error('Server HTTP ' + response.status);
     }
-  }
 
-  if (!data) {
+    const body = await response.text();
+
+    if (body.trim().startsWith('<')) {
+      throw new Error('Server returned XML instead of JSON');
+    }
+
+    const data = JSON.parse(body);
+
+    if (!Array.isArray(data.elements)) {
+      throw new Error('Unexpected server response');
+    }
+
+    const seen = new Set();
+
+    places = data.elements.map(el => {
+      const tags = el.tags || {};
+      const type = category(tags);
+      const p = placePosition(el);
+
+      if (!type || !Number.isFinite(p.lat) ||
+          !Number.isFinite(p.lon)) {
+        return null;
+      }
+
+      const key = `${el.type}-${el.id}`;
+
+      if (seen.has(key)) return null;
+      seen.add(key);
+
+      return {
+        id: key,
+        name: tags.name || tags.brand ||
+          tags.operator || categoryName(type),
+        type,
+        lat: p.lat,
+        lon: p.lon,
+        distance: distanceMetres(userPosition, p)
+      };
+    }).filter(Boolean).sort((a, b) => a.distance - b.distance);
+
+    renderPlaces();
+    setStatus('Found ' + places.length + ' nearby places.');
+
+  } catch (error) {
+    if (error.name === 'AbortError') return;
+
     places = [];
     placesLayer.clearLayers();
 
-    const errorMessage = errors.join(' | ');
-
     listEl.innerHTML =
       '<div class="empty"><strong>Places could not load</strong><p>' +
-      escapeHtml(errorMessage) +
+      escapeHtml(error.message) +
       '</p><p>Please try refresh.</p></div>';
 
     countEl.textContent = 'Places unavailable';
-    setStatus('Search failed: ' + (errors[errors.length - 1] || 'Unknown error'));
-    return;
+    setStatus('Search failed: ' + error.message);
   }
-
-  const seen = new Set();
-
-  places = (data.elements || []).map(el => {
-    const tags = el.tags || {};
-    const type = category(tags);
-    const p = placePosition(el);
-
-    if (!type || !Number.isFinite(p.lat) || !Number.isFinite(p.lon)) {
-      return null;
-    }
-
-    const key = `${el.type}-${el.id}`;
-
-    if (seen.has(key)) return null;
-    seen.add(key);
-
-    return {
-      id: key,
-      name: tags.name || tags.brand || tags.operator || categoryName(type),
-      type,
-      lat: p.lat,
-      lon: p.lon,
-      distance: distanceMetres(userPosition, p)
-    };
-  }).filter(Boolean).sort((a, b) => a.distance - b.distance);
-
-  renderPlaces();
-  setStatus('Found ' + places.length + ' nearby places.');
 }
 
 function renderPlaces() {
